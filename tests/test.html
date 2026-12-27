@@ -1,0 +1,142 @@
+<!doctype html><meta charset="utf-8"><title>off-timer-summary-card</title>
+<!-- Prova in un browser vero con un Home Assistant finto. ?shot = solo le card, per l'immagine del README. -->
+<style>
+  body { margin: 0; padding: 16px; width: 452px; box-sizing: border-box; background: #111; color: #e1e1e1; font: 14px Helvetica, Arial, sans-serif;
+         --primary-text-color: #e1e1e1; --secondary-text-color: #9b9b9b; --primary-color: #38bdf8; }
+  #cards > * { margin-bottom: 12px; }
+  pre { white-space: pre-wrap; }
+</style><div id="cards"></div><pre id="out">IN CORSO</pre>
+<script>
+  customElements.define('ha-card', class extends HTMLElement {
+    connectedCallback() { this.style.cssText += 'display:block;background:#1c1c1c;border:1px solid #333;border-radius:12px'; }
+  });
+  customElements.define('ha-form', class extends HTMLElement { // al posto del selettore di HA, solo per l'immagine
+    set data(v) { if (location.search.includes('shot') && v.entity) this.innerHTML = `<div style="background:#2a2a2a;border-radius:10px;padding:8px 12px;border-bottom:1px solid #777"><small style="color:#9b9b9b">Cosa spegnere</small><br>${this.hass.states[v.entity].attributes.friendly_name}<span style="float:right;color:#9b9b9b">▾</span></div>`; }
+  });
+  customElements.define('ha-icon', class extends HTMLElement {
+    static observedAttributes = ['icon'];
+    async attributeChangedCallback(_, __, v) {
+      if (!location.search.includes('shot') || !v) return;
+      this.innerHTML = await (await fetch(`https://cdn.jsdelivr.net/npm/@mdi/svg@7.4.47/svg/${v.slice(4)}.svg`)).text();
+      this.firstChild.style.cssText = 'width:var(--mdc-icon-size,24px);height:var(--mdc-icon-size,24px);fill:currentColor;display:block';
+    }
+  });
+</script><script src="../off-timer-summary-card.js"></script>
+<script>
+const out = [], ok = (n, v, got) => out.push(`${v ? 'ok  ' : 'FAIL'} ${n}${v ? '' : ` → ${JSON.stringify(got)}`}`);
+const E = 'media_player.tv', T = 'timer.off_timer_media_player_tv';
+const wait = (ms = 0) => new Promise((r) => setTimeout(r, ms));
+const state = (left, total, tv = 'on') => ({
+  [E]: { state: tv, attributes: { friendly_name: 'TV' } },
+  [T]: left == null ? { state: 'idle', attributes: { duration: '0:30:00' } }
+    : { state: 'active', attributes: { duration: total, finishes_at: new Date(Date.now() + left * 1000).toISOString() } } });
+const fresh = () => { const s = state(null); delete s[T]; return s; }; // entità mai avviata
+function card(cfg, states, more = {}) {
+  const el = document.createElement('off-timer-summary-card'), calls = [];
+  el.setConfig({ entity: E, ...cfg });
+  el.calls = calls;
+  el.put = (s) => { el.hass = { states: s, user: { is_admin: true }, ...more, callService: async (d, s2, data) => { calls.push([`${d}.${s2}`, data]); } }; };
+  el.put(states); cardsBox.append(el);
+  el.q = (s) => el.shadowRoot.querySelector(s); el.b = (k) => el.q(`[data-k="${k}"]`);
+  return el;
+}
+const cardsBox = document.getElementById('cards');
+async function tests() {
+  let c = card({}, state(null));
+  ok('chiusa e senza conto da fermo', !c.q('ha-card').matches('.open,.lit') && c.q('.time').hidden);
+  ok('predefiniti 15 20 30', [...c.shadowRoot.querySelectorAll('.act')].map((b) => b.textContent).join('|') === '15 min|20 min|30 min|5 min|5 min|Annulla');
+  ok('da fermo -, + e Annulla spenti', c.b('minus').disabled && c.b('plus').disabled && c.b('cancel').disabled && !c.b('p15').disabled);
+  c.b('p20').click(); await wait();
+  ok('preset avvia', JSON.stringify(c.calls) === `[["timer.start",{"entity_id":"${T}","duration":{"minutes":20}}]]`, c.calls);
+  c.q('.head').click(); ok('un tocco apre', c.q('ha-card').matches('.open'));
+  c = card({}, state(899.5, '0:20:00'));
+  ok('conto visibile da chiusa', !c.q('ha-card').matches('.open') && !c.q('.time').hidden && c.q('.time').textContent === '15:00', c.q('.time').textContent);
+  ok('barra al 75%', c.q('.bar i').style.transform === 'scaleX(0.75)', c.q('.bar i').style.transform);
+  await wait(2100); ok('il conto scende da solo', /^14:5[78]$/.test(c.q('.time').textContent), c.q('.time').textContent);
+  c.b('plus').click(); await wait(); c.b('minus').click(); await wait(); c.b('cancel').click(); await wait();
+  ok('+5 riavvia con il tempo rimasto', c.calls[0][0] === 'timer.start' && Math.abs(c.calls[0][1].duration.seconds - 1197) <= 1, c.calls[0]);
+  ok('-5 e Annulla', c.calls[1][0] === 'timer.change' && c.calls[1][1].duration.seconds === -300 && c.calls[2][0] === 'timer.cancel', c.calls);
+  c.put(state(null)); ok('finito: il conto sparisce', c.q('.time').hidden && !c.q('ha-card').matches('.lit'));
+  c = card({}, state(200, '0:20:00')); ok('-5 spento sotto i 5 minuti', c.b('minus').disabled && !c.b('plus').disabled);
+  c = card({}, state(60, '0:20:00')); ok('ultimi minuti in arancione', c.q('ha-card').matches('.last'));
+  c = card({}, state(3700, '2:00:00')); ok('ore', /^1:01:[34]\d$/.test(c.q('.time').textContent), c.q('.time').textContent);
+  c = card({}, state(null, 0, 'off')); ok('entità spenta: non parte', c.b('p15').disabled && c.q('.note').textContent.includes('già spento'));
+  c = card({ presets: [10, 60], step: 10, title: '<b>x</b>' }, state(null));
+  ok('opzioni', c.b('p60').textContent === '1 h' && c.b('plus').textContent === '10 min' && c.q('.title').textContent === '<b>x</b>');
+  c = card({ entity: undefined }, {}); ok('configurazione vuota', c.q('.note').textContent.includes('Scegli'));
+
+  // scelta dell'entità nella card
+  const none = () => { throw { status_code: 404 }; }, L = 'light.sala';
+  const api = (get, post = () => {}, id = 'timer.off_timer_light_sala') => { const log = []; return { log, posted: [],
+    async callWS(m) { log.push(m.type); return m.type === 'timer/create' ? (log.name = m.name, { id: 'abc' }) : m.type.endsWith('list') ? [{ platform: 'timer', unique_id: 'abc', entity_id: id }] : null; },
+    async callApi(m, q, d) { log.push(`${m} ${q.split('/').pop()}`); if (m === 'GET') return get(); if (m === 'POST') { a.posted.push(d); return post(); } } }; };
+  const house = (left) => ({ ...state(null), [L]: { state: 'on', attributes: { friendly_name: 'Sala' } },
+    ...(left && { 'timer.off_timer_light_sala': state(left, '0:20:00')[T] }) });
+  localStorage.clear();
+  let a = api(none); c = card({ title: 'TV', on_end: 'script.altro', script_minutes: 20, notify: 'notify.mobile_app_x' }, house(), a);
+  ok('chiusa: niente selettore', !c.q('ha-form'));
+  c.q('.head').click(); await wait(10);
+  const f = c.q('ha-form'); ok('aperta: selettore di HA con ricerca', f?.schema[0].selector.entity.domain.includes('light') && !c.q('.pick').hidden);
+  f.dispatchEvent(new CustomEvent('value-changed', { detail: { value: { entity: L } } }));
+  ok('cambia entità e titolo', c.q('.title').textContent === 'Spegni Sala' && c.q('.ent').dataset.mi === L && !c.b('p20').disabled, c.q('.title').textContent);
+  c.b('p20').click(); await wait(20);
+  ok('primo avvio: crea il timer e parte', a.log[0].startsWith('GET') && a.log.name === 'off_timer_light_sala' && a.log.includes('timer/update')
+    && JSON.stringify(c.calls) === '[["timer.start",{"entity_id":"timer.off_timer_light_sala","duration":{"minutes":20}}]]', [a.log, c.calls]);
+  ok('script finale e di avvio solo per la sua entità', a.posted.length === 2 && !JSON.stringify(a.posted).includes('script.'), a.posted);
+  ok('scelta ricordata', card({}, house()).q('.title').textContent === 'Spegni Sala');
+  c.put({ ...house(), 'timer.off_timer_light_sala': state(null)[T] }); c.b('p20').click(); await wait(10); ok('secondo avvio: non ricrea', c.calls.length === 2 && a.log.filter((x) => x === 'timer/create').length === 1);
+  localStorage.clear();
+  c = card({}, house(300)); ok('chiusa mostra il conto in corso di un’altra entità', c.q('.time').textContent === '5:00' && c.q('.title').textContent === 'Spegni Sala');
+  c.q('.head').click(); ok('aprendola resta su quella', c.q('.left').textContent === '5:00' && c._sel === L);
+  c._select(E); ok('altri conti in corso come etichette', c.q('.run .badge').textContent === 'Sala · 5:00' && c.q('.now').hidden);
+  c.q('.run .badge').click(); ok('un tocco sull’etichetta la sceglie', c._sel === L);
+  localStorage.clear();
+  a = api(none, () => { throw { body: { message: 'boom' } }; }); c = card({}, fresh(), a); c.b('p15').click(); await wait(20);
+  ok('creazione fallita: toglie tutto e lo dice', a.log.at(-1) === 'timer/delete' && !c.calls.length && c.q('.note').textContent.includes('boom') && !c.b('p15').disabled, a.log);
+  a = api(() => ({ alias: 'a', triggers: [{ event_type: 'timer.finished', event_data: { entity_id: 'timer.vecchio' } }] }));
+  c = card({}, { ...fresh(), 'timer.vecchio': state(120, '0:20:00')[T], 'automation.x': { state: 'on', attributes: { id: 'off_timer_card_media_player_tv' } } }, a); await wait(10);
+  ok('ritrova il timer già creato', c.q('.time').textContent === '2:00' && !a.log.includes('timer/create'), a.log);
+  c = card({}, fresh(), { user: { is_admin: false } }); ok('non amministratore: avviso', c.b('p15').disabled && c.q('.note').textContent.includes('amministratore'));
+  c = card({ picker: false, expanded: true }, house(300)); await wait(10); ok('picker: false', !c.q('ha-form') && c.q('.run').hidden);
+
+  // editor
+  const editor = (cfg, api) => {
+    const ed = document.createElement('off-timer-summary-card-editor'), log = []; let saved;
+    ed.addEventListener('config-changed', (e) => { saved = e.detail.config; });
+    ed.setConfig(cfg);
+    ed.hass = { user: { is_admin: true }, states: { [E]: { state: 'on', attributes: { friendly_name: 'TV' } }, 'timer.vecchio': {} },
+      callApi: async (m, p, d) => { log.push(m); return api(m, p, d); } };
+    return { ed, log, saved: () => saved };
+  };
+  let x;
+  const mine = { alias: 'a', triggers: [{ event_type: 'timer.finished', event_data: { entity_id: T } }] }; let paths = [];
+  x = editor({ entity: E, notify: 'notify.mobile_app_x', warn_volume: 7, on_end: 'script.altro', script_minutes: 20 }, (m, p, d) => { if (m === 'GET') return mine; paths.push([m, p, d]); });
+  const form = (v) => x.ed._changed({ ...x.ed._config, ...v });
+  await wait(10); ok('editor: nessun bottone né testo sul timer', !x.ed.querySelector('button') && !x.ed.textContent.trim(), x.ed.textContent);
+  form({ title: 'Altro' }); x.ed.disconnectedCallback(); await wait(10); ok('titolo: automazioni non toccate', !paths.length, paths);
+  form({ warn: 3 }); form({ warn: 4 }); ok('non scrive a ogni tasto', !paths.length); await wait(1600);
+  ok('opzioni cambiate: due automazioni e uno script, una volta', paths.map((q) => `${q[0]} ${q[1].split('/').pop()}`).join() === 'POST off_timer_card_media_player_tv,POST off_timer_card_media_player_tv_avviso,POST off_timer_media_player_tv'
+    && JSON.stringify(paths[0][2]).includes('script.altro') && JSON.stringify(paths[1][2]).includes('4 minuti'), paths.map((q) => q[1]));
+  paths = []; form({ warn: 5 }); x.ed.disconnectedCallback(); await wait(10); ok('chiudendo subito scrive lo stesso', paths.length === 3 && JSON.stringify(paths[1][2]).includes('5 minuti'), paths.length);
+  paths = []; form({ warn: 6 }); x.ed._changed({ entity: 'light.a' }); x.ed.disconnectedCallback(); await wait(10); ok('altra entità: non scrive', !paths.length, paths);
+  x = editor({ entity: E }, none); ok('editor: niente campo timer', !x.ed._form.schema.some((f) => f.name === 'timer'));
+  x = editor({ entity: E }, (m) => { if (m === 'GET') return none(); paths.push(m); }); form({ warn: 3 }); x.ed.disconnectedCallback(); await wait(10); ok('entità mai avviata: non scrive e non avvisa', !paths.length && !x.ed.textContent.trim(), x.ed.textContent);
+  x = editor({ entity: E }, (m) => { if (m === 'GET') return mine; throw { body: { message: 'boom' } }; }); form({ warn: 3 }); x.ed.disconnectedCallback(); await wait(10); ok('scrittura fallita: lo dice', x.ed.textContent.includes('boom'));
+  x = editor({ entity: E, timer: T }, none);
+  x.ed._changed({ entity: 'light.a', timer: T, presets: ['15', '20', '30'], step: 5, picker: true });
+  ok('altra entità: vecchia opzione timer tolta, predefiniti non scritti', JSON.stringify(x.saved()) === '{"entity":"light.a"}', x.saved());
+}
+if (location.search.includes('dump')) { // automazioni generate, per tests/test_ha.py
+  const { automation, warning, starter } = customElements.get('off-timer-summary-card').build;
+  const c = { entity: E, timer: 'timer.tv', notify: 'notify.mobile_app_x', warn: 2, warn_volume: 7, on_end: 'script.altro', script_minutes: 20 };
+  document.getElementById('out').textContent = JSON.stringify({ main: automation(c, 'TV'), warn: warning(c, 'TV'), script: starter(c, 'TV') });
+} else if (location.search.includes('shot')) {
+  localStorage.clear(); document.getElementById('out').remove();
+  card({ title: 'Spegnimento TV' }, state(1122, '0:30:00'));
+  card({ title: 'Spegnimento TV', expanded: true }, state(1122, '0:30:00'));
+  card({ title: 'Spegnimento TV', expanded: true }, { ...state(95, '0:30:00'), 'light.sala': { state: 'on', attributes: { friendly_name: 'Luce sala' } }, 'timer.off_timer_light_sala': state(754, '0:20:00')[T] });
+  card({ title: 'Spegnimento TV', expanded: true }, state(null));
+} else tests().catch((e) => out.push(`FAIL eccezione ${e.stack || e}`)).then(() => {
+  cardsBox.remove(); document.getElementById('out').textContent = `${out.join('\n')}\nFINE: ${out.filter((l) => l.startsWith('FAIL')).length} errori su ${out.length}`;
+});
+</script>
