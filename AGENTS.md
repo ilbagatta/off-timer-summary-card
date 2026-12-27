@@ -16,7 +16,7 @@ Card Lovelace (`custom:off-timer-summary-card`) che spegne un'entità allo scade
 
 ## Stato
 
-0.1.105: test verdi in Chrome (HA finto) e delle automazioni in HA 2026.10.4 di prova; ⚠️ selettore di entità, primo avvio e servizio volume da provare su un'installazione vera.
+0.1.106: test verdi in Chrome (HA finto) e delle automazioni in HA 2026.10.4 di prova; ⚠️ selettore di entità, primo avvio e servizio volume da provare su un'installazione vera.
 
 ## Regole
 

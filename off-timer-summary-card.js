@@ -23,7 +23,7 @@
 (() => {
   const TAG = 'off-timer-summary-card';
   if (customElements.get(TAG)) return;
-  const VERSION = '0.1.105';
+  const VERSION = '0.1.106';
 
   const PRESETS = [15, 20, 30];
   const STEP = 5;
@@ -286,7 +286,7 @@
         : timer && (!t || t.state === 'unavailable') ? `Timer non disponibile: ${timer}`
         : !timer && !admin ? 'La prima volta deve avviarlo un amministratore.'
         : t?.state === 'paused' ? 'Timer in pausa: scegli una durata per ripartire.'
-        : !up && !on ? 'È già spento.' : '');
+        : !up && !on ? 'È già spento: accendilo per avviare il timer.' : '');
       text(el.note, note);
       el.note.hidden = !note;
 
